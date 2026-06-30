@@ -1,27 +1,38 @@
 // app/api/chat/route.js
-// Proxy to the Sekhon brain (Python FastAPI). Keeps the brain URL server-side.
-// Set SEKHON_BRAIN_URL in env (e.g. http://localhost:8000 in dev, or the Pi's
-// address on your network).
+// Proxy to the Sekhon brain. Reports the real failure reason so we can debug.
 
 export const dynamic = "force-dynamic";
 
 const BRAIN = process.env.SEKHON_BRAIN_URL || "http://localhost:8000";
+const ACCESS_KEY = process.env.SEKHON_ACCESS_KEY || "";
 
 export async function POST(req) {
+  let stage = "start";
   try {
     const body = await req.json();
+    stage = `calling ${BRAIN}/chat`;
     const res = await fetch(`${BRAIN}/chat`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, key: ACCESS_KEY }),
       cache: "no-store",
     });
-    if (!res.ok) throw new Error("brain error");
+    stage = `brain responded ${res.status}`;
+    if (!res.ok) {
+      const txt = await res.text();
+      // surface the real reason in the reply so we can see it in the UI
+      return Response.json({
+        reply: `Brain returned ${res.status}: ${txt.slice(0, 120)}`,
+        mood: "sad", route: "debug", provider: "none", model: "none",
+        _debug: { brain: BRAIN, hasKey: !!ACCESS_KEY, status: res.status },
+      });
+    }
     return Response.json(await res.json());
-  } catch {
+  } catch (e) {
     return Response.json({
-      reply: "I can't reach my brain right now. Is the Sekhon server running?",
-      mood: "sad", route: "chat", provider: "none", model: "none",
+      reply: `Proxy error at [${stage}]: ${String(e).slice(0, 120)}`,
+      mood: "sad", route: "debug", provider: "none", model: "none",
+      _debug: { brain: BRAIN, hasKey: !!ACCESS_KEY },
     });
   }
 }
